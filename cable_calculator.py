@@ -15,11 +15,17 @@ from __future__ import annotations
 import math
 import sys
 from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
 from typing import Dict, List, Literal, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # 1. الثوابت الهندسية والجداول القياسية (IEC Reference Tables)
 # ---------------------------------------------------------------------------
+
+DEFAULT_PROJECT_NAME = "مشروع تصميم وتحديد مقاطع الكابلات الكهربائية (3-Phase LV)"
+DEFAULT_DESIGN_ENGINEER = "علي طارق يوسف - مهندس كهرباء"
+DEFAULT_REPORT_FILENAME = "Cable_Report.txt"
 
 ConductorMaterial = Literal["copper", "aluminium"]
 InsulationType = Literal["XLPE", "PVC"]
@@ -720,6 +726,160 @@ def print_engineering_report(title: str, result: CableSizingResult) -> None:
     print(line)
 
 
+def build_technical_compliance_report(
+    result: CableSizingResult,
+    project_name: str = DEFAULT_PROJECT_NAME,
+    engineer_name: str = DEFAULT_DESIGN_ENGINEER,
+) -> str:
+    """
+    إنشاء نص 'تقرير المطابقة الفني' (Technical Compliance Report) بصيغة استشارية
+    احترافية تتضمن بيانات المشروع والمهندس، ملخص المعطيات، التوصية الفنية،
+    وبنود معايير IEC المعتمدة في التصميم.
+    """
+    mat_ar = "نحاس (Copper)" if result.material == "copper" else "ألمنيوم (Aluminium)"
+    method_label = INSTALLATION_METHOD_LABELS[result.installation_method]
+    temp_max = MAX_OPERATING_TEMP_C[result.insulation]
+    is_buried = result.installation_method in ("D1", "D2")
+
+    # تحديد بنود جداول IEC الفعلية المستخدمة في هذه الحالة
+    ampacity_table_ref = "Table B.52.4" if result.insulation == "PVC" else "Table B.52.5"
+    temp_table_ref = "Table B.52.15" if is_buried else "Table B.52.14"
+    group_table_ref = "Table B.52.20" if is_buried else "Table B.52.17"
+
+    # التحقق من شروط المطابقة
+    vd_ok = result.voltage_drop_pct <= result.max_voltage_drop_pct
+    coord_ok = (
+        result.selected_size_mm2 is not None
+        and result.full_load_current_a <= result.breaker_rating_a <= result.derated_ampacity_iz_a
+    )
+    overall_ok = result.selected_size_mm2 is not None and vd_ok and coord_ok
+
+    vd_status = "مطابق ✅ (ضمن الحد المسموح)" if vd_ok else "غير مطابق ❌ (تجاوز الحد المسموح)"
+    coord_status = "مطابق ✅ (Ib ≤ In ≤ Iz)" if coord_ok else "غير مطابق ❌"
+    overall_status = (
+        "مطابق فنياً لمعايير IEC — معتمد للتنفيذ الأولي ✅"
+        if overall_ok
+        else "غير مطابق بكابل مفرد — يلزم استخدام كابلات متوازية أو مراجعة التصميم ⚠️"
+    )
+
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    double_line = "╔" + "═" * 74 + "╗"
+    mid_line = "╠" + "═" * 74 + "╣"
+    bot_line = "╚" + "═" * 74 + "╝"
+    sep_line = "─" * 76
+
+    lines: List[str] = [
+        double_line,
+        f"║{'تقرير مطابقة فني — Technical Compliance Report':^74}║",
+        f"║{'نظام توزيع ثلاثي الأطوار (3-Phase LV) وفق معايير IEC':^74}║",
+        mid_line,
+        "║ أولاً: بيانات المشروع والجهة المصممة                                     ║",
+        bot_line,
+        f"  • اسم المشروع         : {project_name}",
+        f"  • المهندس المصمم      : {engineer_name}",
+        f"  • تاريخ وتوقيت الإصدار: {timestamp}",
+        f"  • المرجع القياسي العام: IEC 60364-5-52 / IEC 60364-4-43 / IEC 60228",
+        "",
+        sep_line,
+        "  ثانياً: ملخص المعطيات الهندسية (Design Parameters Summary)",
+        sep_line,
+        f"  • قدرة الحمل (P)              : {result.power_kw:.2f} kW",
+        f"  • جهد النظام والتردد          : {result.voltage_v:.0f} V (3-Phase, {result.frequency_hz:.0f} Hz)",
+        f"  • معامل القدرة (cosφ)         : {result.power_factor:.2f}  |  الكفاءة (η): {result.efficiency:.2f}",
+        f"  • طول مسار الكابل (L)         : {result.length_m:.1f} m",
+        f"  • نوع الموصل والعزل           : {mat_ar} / {result.insulation} ({temp_max:.0f}°C)",
+        f"  • طريقة التمديد               : {method_label}",
+        f"  • درجة الحرارة المحيطة        : {result.ambient_temp_c:.1f} °C  |  عدد الدوائر المجمعة: {result.num_circuits}",
+        f"  • معامل التصحيح الإجمالي (Ct×Cg×Cs): {result.total_derating_factor:.3f}",
+        f"  • هبوط الجهد المسموح به       : ≤ {result.max_voltage_drop_pct:.1f}%",
+        f"  • هبوط الجهد الفعلي المحسوب   : {result.voltage_drop_v:.2f} V ({result.voltage_drop_pct:.2f}%) — {vd_status}",
+        "",
+        sep_line,
+        "  ثالثاً: نتائج الحساب والتوصية الفنية (Result & Technical Recommendation)",
+        sep_line,
+        f"  • تيار الحمل الكامل (Ib)      : {result.full_load_current_a:.2f} A",
+    ]
+
+    if result.selected_size_mm2 is not None:
+        lines.extend([
+            f"  ★ مقطع الكابل الموصى به       : {result.selected_size_mm2:g} mm² ({'نحاس' if result.material == 'copper' else 'ألمنيوم'} / {result.insulation})",
+            f"  ★ حجم القاطع المناسب (In)     : {result.breaker_rating_a} A (MCB / MCCB — 3P/4P)",
+            f"  • السعة الجدولية (It)         : {result.tabulated_ampacity_it_a:.1f} A",
+            f"  • السعة الفعلية المصححة (Iz)  : {result.derated_ampacity_iz_a:.2f} A",
+            f"  • شرط التنسيق والحماية        : {result.full_load_current_a:.2f} ≤ {result.breaker_rating_a} ≤ {result.derated_ampacity_iz_a:.2f} A — {coord_status}",
+            f"  • المعيار الحاكم في الاختيار  : {result.governing_criterion}",
+            f"  • الفواقد الحرارية (I²R)      : {result.power_loss_w:.1f} W ({result.power_loss_pct:.2f}% من قدرة الحمل)",
+        ])
+    else:
+        lines.extend([
+            f"  ✖ مقطع الكابل المفرد          : غير كافٍ حتى 300 mm² (يُوصى بكابلات متوازية)",
+            f"  ★ حجم القاطع المناسب (In)     : {result.breaker_rating_a} A (MCB / MCCB — 3P/4P)",
+            f"  • أعلى مقطع مفرد تم فحصه      : ΔV = {result.voltage_drop_pct:.2f}%, Iz = {result.derated_ampacity_iz_a:.2f} A",
+        ])
+
+    lines.extend([
+        "",
+        f"  ► حالة المطابقة الفنية النهائية: {overall_status}",
+        "",
+        sep_line,
+        "  رابعاً: بنود معايير IEC المعتمدة في هذا التصميم (Applicable IEC Clauses)",
+        sep_line,
+        f"  1. IEC 60364-5-52 ({ampacity_table_ref}): تحديد السعة المرجعية للتيار (It) لـ 3 موصلات محملة.",
+        f"  2. IEC 60364-5-52 ({temp_table_ref}): عامل تصحيح درجة الحرارة (Ct = {result.temp_factor_ct:.3f}).",
+        f"  3. IEC 60364-5-52 ({group_table_ref}): عامل تصحيح تجميع الكابلات (Cg = {result.grouping_factor_cg:.3f}).",
+    ])
+    if is_buried:
+        lines.append(
+            f"  4. IEC 60364-5-52 (Table B.52.16): عامل المقاومة الحرارية للتربة (Cs = {result.soil_factor_cs:.3f})."
+        )
+        next_idx = 5
+    else:
+        next_idx = 4
+
+    lines.extend([
+        f"  {next_idx}. IEC 60364-5-52 (Clause 525 / Annex G, G.52.1): التحقق من هبوط الجهد (≤ {result.max_voltage_drop_pct:.1f}%).",
+        f"  {next_idx + 1}. IEC 60364-4-43 (Clause 433.1): تنسيق الحماية من زيادة الحمل (Ib ≤ In ≤ Iz).",
+        f"  {next_idx + 2}. IEC 60228: المقاطع القياسية وأقصى مقاومة تيار مستمر (Class 2) عند 20°C.",
+        f"  {next_idx + 3}. IEC 60898 / IEC 60947-2: القيم القياسية لقواطع الدائرة (MCB / MCCB).",
+    ])
+
+    if result.warnings:
+        lines.extend([
+            "",
+            sep_line,
+            "  ملاحظات وتنبيهات هندسية إضافية:",
+            sep_line,
+        ])
+        for warning in result.warnings:
+            lines.append(f"  ⚠ {warning}")
+
+    lines.extend([
+        "",
+        sep_line,
+        "  ملاحظة: يجب التحقق من تيار القصر (IEC 60364-4-43 / Adiabatic) وبيانات المصنّع قبل التنفيذ النهائي.",
+        f"  إعداد واعتماد المهندس المصمم: {engineer_name}",
+        bot_line,
+        "",
+    ])
+
+    return "\n".join(lines)
+
+
+def save_compliance_report(
+    report_text: str,
+    filename: str = DEFAULT_REPORT_FILENAME,
+    directory: Optional[Path] = None,
+) -> Path:
+    """
+    حفظ تقرير المطابقة الفني في ملف نصي بترميز UTF-8 داخل نفس مجلد السكربت
+    (أو داخل المجلد المحدد عبر المعامل directory).
+    """
+    target_dir = directory if directory is not None else Path(__file__).resolve().parent
+    report_path = target_dir / filename
+    report_path.write_text(report_text, encoding="utf-8")
+    return report_path
+
+
 # ---------------------------------------------------------------------------
 # 5. الواجهة التفاعلية عبر الكونسول (Interactive CLI)
 # ---------------------------------------------------------------------------
@@ -760,11 +920,21 @@ def _prompt_conductor_material() -> ConductorMaterial:
         print("    ⚠ خطأ: يرجى اختيار 1 (نحاس / copper) أو 2 (ألمنيوم / aluminium).")
 
 
+def _prompt_optional_text(prompt_text: str, default: str) -> str:
+    """قراءة نص اختياري مع العودة للقيمة الافتراضية عند الضغط على Enter أو EOF."""
+    try:
+        raw_value = input(prompt_text).strip()
+    except EOFError:
+        return default
+    return raw_value if raw_value else default
+
+
 def run_interactive() -> None:
-    """تشغيل الحاسبة بشكل تفاعلي عبر الكونسول وطباعة التقرير الهندسي الشامل."""
+    """تشغيل الحاسبة بشكل تفاعلي عبر الكونسول وطباعة وحفظ تقرير المطابقة الفني."""
     line = "=" * 72
     print(f"\n{line}")
     print("  حاسبة مقاطع الكابلات ثلاثية الأطوار (3-Phase) وفق معايير IEC")
+    print(f"  المهندس المصمم: {DEFAULT_DESIGN_ENGINEER}")
     print(line)
     print("القيم التصميمية الافتراضية المعتمدة:")
     print("  • الجهد: 400 V (3-Phase, 50 Hz) | معامل القدرة: 0.85 | الكفاءة: 1.00")
@@ -775,6 +945,10 @@ def run_interactive() -> None:
         power_kw = _prompt_positive_float("أدخل قدرة الحمل بالكيلوواط (kW): ")
         length_m = _prompt_positive_float("أدخل طول مسار الكابل بالمتر (m): ")
         material = _prompt_conductor_material()
+        project_name = _prompt_optional_text(
+            "أدخل اسم المشروع (اضغط Enter للاسم الافتراضي): ",
+            default=DEFAULT_PROJECT_NAME,
+        )
 
         result = select_cable_size(
             power_kw=power_kw,
@@ -794,8 +968,20 @@ def run_interactive() -> None:
         report_title = f"حمل {power_kw:g} kW ({mat_label} XLPE، مسافة {length_m:g} م)"
         print_engineering_report(report_title, result)
 
+        compliance_report = build_technical_compliance_report(
+            result=result,
+            project_name=project_name,
+            engineer_name=DEFAULT_DESIGN_ENGINEER,
+        )
+        print(f"\n{compliance_report}")
+
+        saved_path = save_compliance_report(compliance_report)
+        print(f"✅ تم حفظ تقرير المطابقة الفني تلقائياً في الملف:\n   {saved_path}")
+
     except ValueError as exc:
         print(f"\n    ✖ تعذّر إكمال الحساب: {exc}")
+    except OSError as exc:
+        print(f"\n    ⚠ تعذّر حفظ ملف التقرير ({DEFAULT_REPORT_FILENAME}): {exc}")
     except (KeyboardInterrupt, EOFError):
         print("\n\nتم إلغاء العملية.")
 
