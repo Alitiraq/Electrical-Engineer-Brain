@@ -869,15 +869,20 @@ def save_compliance_report(
     report_text: str,
     filename: str = DEFAULT_REPORT_FILENAME,
     directory: Optional[Path] = None,
-) -> Path:
+) -> Optional[Path]:
     """
-    حفظ تقرير المطابقة الفني في ملف نصي بترميز UTF-8 داخل نفس مجلد السكربت
-    (أو داخل المجلد المحدد عبر المعامل directory).
+    حفظ تقرير المطابقة الفني في ملف نصي بترميز UTF-8 داخل المسار الحالي (Path.cwd())
+    دون الاعتماد على __file__، مع معالجة أخطاء الكتابة للبيئات المقيدة (مثل الهواتف).
     """
-    target_dir = directory if directory is not None else Path(__file__).resolve().parent
-    report_path = target_dir / filename
-    report_path.write_text(report_text, encoding="utf-8")
-    return report_path
+    try:
+        target_dir = Path(directory) if directory is not None else Path.cwd()
+        report_path = target_dir / filename
+        report_path.write_text(report_text, encoding="utf-8")
+        return report_path
+    except Exception as exc:
+        print(f"\n⚠ ملاحظة: تعذّر حفظ ملف التقرير ({filename}) على القرص: {exc}")
+        print("  (تم عرض التقرير كاملاً على الشاشة أعلاه بنجاح، يمكنك نسخه مباشرة.)")
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -976,12 +981,11 @@ def run_interactive() -> None:
         print(f"\n{compliance_report}")
 
         saved_path = save_compliance_report(compliance_report)
-        print(f"✅ تم حفظ تقرير المطابقة الفني تلقائياً في الملف:\n   {saved_path}")
+        if saved_path is not None:
+            print(f"✅ تم حفظ تقرير المطابقة الفني تلقائياً في الملف:\n   {saved_path}")
 
     except ValueError as exc:
         print(f"\n    ✖ تعذّر إكمال الحساب: {exc}")
-    except OSError as exc:
-        print(f"\n    ⚠ تعذّر حفظ ملف التقرير ({DEFAULT_REPORT_FILENAME}): {exc}")
     except (KeyboardInterrupt, EOFError):
         print("\n\nتم إلغاء العملية.")
 
