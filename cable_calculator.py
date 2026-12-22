@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass, field
 from typing import Dict, List, Literal, Optional, Tuple
 
@@ -698,6 +699,7 @@ def print_engineering_report(title: str, result: CableSizingResult) -> None:
         status_coord = "مطابق ✅" if coord_ok else "غير مطابق ❌"
 
         print(f"    ★ مساحة المقطع المختارة    : {result.selected_size_mm2:g} mm² (3-Core/4-Core)")
+        print(f"    ★ حجم القاطع المناسب (In)  : {result.breaker_rating_a} A (MCB / MCCB)")
         print(f"    • المعيار الحاكم           : {result.governing_criterion}")
         print(f"    • السعة الجدولية (It)      : {result.tabulated_ampacity_it_a:.1f} A")
         print(f"    • السعة الفعلية المصححة (Iz): {result.derated_ampacity_iz_a:.2f} A")
@@ -707,6 +709,7 @@ def print_engineering_report(title: str, result: CableSizingResult) -> None:
         print(f"    • الفواقد الحرارية (I²R)   : {result.power_loss_w:.1f} W ({result.power_loss_pct:.2f}% من الحمل)")
     else:
         print("    ✖ لم يُعثر على كابل مفرد قياسي يحقق جميع الشروط.")
+        print(f"    ★ حجم القاطع المناسب (In)  : {result.breaker_rating_a} A (MCB / MCCB)")
         print(f"    • أعلى كابل مفرد تم فحصه يعطي: ΔV = {result.voltage_drop_pct:.2f}%, Iz = {result.derated_ampacity_iz_a:.2f} A")
 
     if result.warnings:
@@ -718,10 +721,90 @@ def print_engineering_report(title: str, result: CableSizingResult) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 5. مدخلات تجريبية (Worked Examples)
+# 5. الواجهة التفاعلية عبر الكونسول (Interactive CLI)
 # ---------------------------------------------------------------------------
 
-def main() -> None:
+def _prompt_positive_float(prompt_text: str) -> float:
+    """قراءة رقم عشري موجب من المستخدم مع التحقق من صحة الإدخال."""
+    while True:
+        raw_value = input(prompt_text).strip().replace(",", ".")
+        try:
+            value = float(raw_value)
+        except ValueError:
+            print("    ⚠ خطأ: يرجى إدخال رقم صحيح أو عشري صالح (مثال: 45 أو 120.5).")
+            continue
+        if value <= 0:
+            print("    ⚠ خطأ: يجب أن تكون القيمة أكبر من صفر.")
+            continue
+        return value
+
+
+def _prompt_conductor_material() -> ConductorMaterial:
+    """قراءة نوع الموصل (نحاس أو ألمنيوم) مع دعم الإدخال بالعربية والإنجليزية والأرقام."""
+    copper_aliases = {"1", "copper", "cu", "نحاس"}
+    aluminium_aliases = {
+        "2", "aluminium", "aluminum", "al",
+        "ألمنيوم", "المونيوم", "الومنيوم", "المنيوم", "ألومنيوم",
+    }
+
+    print("اختر نوع الموصل:")
+    print("  [1] نحاس (Copper)")
+    print("  [2] ألمنيوم (Aluminium)")
+
+    while True:
+        raw_choice = input("نوع الموصل (1/نحاس أو 2/ألمنيوم): ").strip().lower()
+        if raw_choice in copper_aliases:
+            return "copper"
+        if raw_choice in aluminium_aliases:
+            return "aluminium"
+        print("    ⚠ خطأ: يرجى اختيار 1 (نحاس / copper) أو 2 (ألمنيوم / aluminium).")
+
+
+def run_interactive() -> None:
+    """تشغيل الحاسبة بشكل تفاعلي عبر الكونسول وطباعة التقرير الهندسي الشامل."""
+    line = "=" * 72
+    print(f"\n{line}")
+    print("  حاسبة مقاطع الكابلات ثلاثية الأطوار (3-Phase) وفق معايير IEC")
+    print(line)
+    print("القيم التصميمية الافتراضية المعتمدة:")
+    print("  • الجهد: 400 V (3-Phase, 50 Hz) | معامل القدرة: 0.85 | الكفاءة: 1.00")
+    print("  • العزل: XLPE (90°C) | التمديد: Method C | حرارة الجو: 40°C | ΔV <= 3%")
+    print(f"{line}\n")
+
+    try:
+        power_kw = _prompt_positive_float("أدخل قدرة الحمل بالكيلوواط (kW): ")
+        length_m = _prompt_positive_float("أدخل طول مسار الكابل بالمتر (m): ")
+        material = _prompt_conductor_material()
+
+        result = select_cable_size(
+            power_kw=power_kw,
+            length_m=length_m,
+            voltage_v=400.0,
+            power_factor=0.85,
+            efficiency=1.0,
+            material=material,
+            insulation="XLPE",
+            installation_method="C",
+            ambient_temp_c=40.0,
+            num_circuits=1,
+            max_voltage_drop_pct=3.0,
+            design_margin=1.0,
+        )
+        mat_label = "نحاس" if material == "copper" else "ألمنيوم"
+        report_title = f"حمل {power_kw:g} kW ({mat_label} XLPE، مسافة {length_m:g} م)"
+        print_engineering_report(report_title, result)
+
+    except ValueError as exc:
+        print(f"\n    ✖ تعذّر إكمال الحساب: {exc}")
+    except (KeyboardInterrupt, EOFError):
+        print("\n\nتم إلغاء العملية.")
+
+
+# ---------------------------------------------------------------------------
+# 6. مدخلات تجريبية (Worked Examples)
+# ---------------------------------------------------------------------------
+
+def run_examples() -> None:
     """تشغيل أمثلة تطبيقية توضح تأثير الحرارة والمسافة ونوع الموصل."""
 
     # مثال 1: محرك مضخة 3-Phase بقدرة 45 kW في أجواء صيفية حارة (45°C - العراق مثلاً)
@@ -774,6 +857,14 @@ def main() -> None:
         max_voltage_drop_pct=3.0,
     )
     print_engineering_report("مثال 3: كابل رئيسي مدفون 100 kW (ألمنيوم XLPE، مسافة 120 م)", example_3)
+
+
+def main() -> None:
+    """نقطة التشغيل الرئيسية: الوضع التفاعلي افتراضياً، أو الأمثلة عبر الخيار --examples."""
+    if "--examples" in sys.argv[1:]:
+        run_examples()
+    else:
+        run_interactive()
 
 
 if __name__ == "__main__":
