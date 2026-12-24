@@ -100,7 +100,7 @@ def build_report(project, inputs, method, r):
 
 
 def save_report(text):
-    for get_folder in (Path.home, Path.cwd):
+    for get_folder in (lambda: Path.home() / "Documents", Path.home, Path.cwd):
         try:
             folder = get_folder()
             if str(folder) == folder.anchor:   # never save in "/"
