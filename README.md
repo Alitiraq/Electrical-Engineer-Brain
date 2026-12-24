@@ -268,3 +268,11 @@ Calculations and compliance reports produced by this toolkit are intended for pr
 <p align="center">
   Designed &amp; Maintained by <strong>Eng. Ali Tariq Yousif — Electrical Engineer</strong>
 </p>
+## Tools
+- cable_calculator.py: cable sizing and voltage drop
+- gen_transformer_sizer.py: preliminary transformer and generator sizing
+- short_circuit_check.py: preliminary short-circuit and cable thermal check
+- solar_sizing.py: preliminary solar PV sizing
+
+## Disclaimer
+These tools are intended for learning and preliminary engineering estimations only. All calculations and standard references must be independently verified against project specifications, adopted standards, and manufacturer data before construction or professional use.
